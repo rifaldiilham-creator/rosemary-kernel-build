@@ -1,0 +1,114 @@
+name: MikuX Kernel Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git curl bc bison flex build-essential \
+            clang-14 lld-14 llvm-14 \
+            gcc-aarch64-linux-gnu \
+            libssl-dev libelf-dev libncurses-dev \
+            cpio dwarves python3 rsync
+
+      - name: Checkout build repository
+        uses: actions/checkout@v4
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 \
+            -b lineage-23.0 \
+            https://github.com/xiaomi-mt6785-dev/android_kernel_xiaomi_mt6785.git \
+            kernel
+
+      - name: Integrate BakaSU
+        working-directory: kernel
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh \
+            -o /tmp/bakasu-setup.sh
+          bash /tmp/bakasu-setup.sh main
+
+      - name: Configure kernel
+        working-directory: kernel
+        run: |
+          sed -i 's/^EXTRAVERSION[[:space:]]*=.*/EXTRAVERSION =/' Makefile
+
+          make O=out ARCH=arm64 LLVM=1 \
+            CC=clang-14 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            rosemary_defconfig
+
+          scripts/config --file out/.config \
+            --disable LOCALVERSION_AUTO \
+            --set-str LOCALVERSION "-MikuX" \
+            --enable CONFIGFS_FS \
+            --enable SDCARD_FS \
+            --enable KSU \
+            --enable KSU_MANUAL_HOOK \
+            --disable KSU_SUSFS
+
+          make O=out ARCH=arm64 LLVM=1 \
+            CC=clang-14 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            olddefconfig
+
+          echo "===== VERSION ====="
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)' Makefile
+          grep -E '^CONFIG_LOCALVERSION|^CONFIG_KSU=|^CONFIG_KSU_MANUAL_HOOK=|^CONFIG_SDCARD_FS=|^CONFIG_CONFIGFS_FS=' out/.config
+
+          grep -q '^CONFIG_KSU=y' out/.config
+          grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
+          grep -q '^CONFIG_SDCARD_FS=y' out/.config
+
+      - name: Build kernel
+        working-directory: kernel
+        run: |
+          set -o pipefail
+          export PATH="/usr/lib/llvm-14/bin:$PATH"
+
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 \
+            CC=clang-14 \
+            LD=ld.lld-14 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            Image.gz Image.gz-dtb dtbs 2>&1 | tee build.log
+
+      - name: Collect build artifacts
+        if: always()
+        run: |
+          mkdir -p artifact
+
+          cp kernel/build.log artifact/ 2>/dev/null || true
+          cp kernel/out/.config artifact/kernel.config 2>/dev/null || true
+
+          cp kernel/out/arch/arm64/boot/Image.gz artifact/ 2>/dev/null || true
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb artifact/ 2>/dev/null || true
+
+          find kernel/out/arch/arm64/boot/dts/mediatek \
+            -type f \( -name '*.dtb' -o -name '*.dtbo' \) \
+            -exec cp {} artifact/ \; 2>/dev/null || true
+
+          ls -lah artifact
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MikuX-Rosemary-Build
+          path: artifact/
+          if-no-files-found: warn
+          retention-days: 7
