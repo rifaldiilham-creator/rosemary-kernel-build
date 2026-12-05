@@ -30,15 +30,21 @@ jobs:
 
       - name: Fetch pinned kernel source
         run: |
-          git clone https://github.com/xiaomi-mt6785-dev/android_kernel_xiaomi_mt6785.git kernel
+          mkdir kernel
           cd kernel
-          git checkout a5f47f1ec6ca9f35345454ed7dd42e9882eafc91
+          git init
+          git remote add origin https://github.com/xiaomi-mt6785-dev/android_kernel_xiaomi_mt6785.git
+          git fetch --depth=1 origin a5f47f1ec6ca9f35345454ed7dd42e9882eafc91
+          git checkout FETCH_HEAD
 
       - name: Install pinned BakaSU
         working-directory: kernel
         run: |
-          git clone https://github.com/Baka-SU/BakaSU.git KernelSU
-          git -C KernelSU checkout 8b98ae9133db451b18069e162fd888742f7d2dd3
+          mkdir KernelSU
+          git -C KernelSU init
+          git -C KernelSU remote add origin https://github.com/Baka-SU/BakaSU.git
+          git -C KernelSU fetch --depth=1 origin 8b98ae9133db451b18069e162fd888742f7d2dd3
+          git -C KernelSU checkout FETCH_HEAD
 
           ln -s ../KernelSU/kernel drivers/kernelsu
           printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
