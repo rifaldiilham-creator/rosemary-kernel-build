@@ -56,6 +56,7 @@ jobs:
           scripts/config --file out/.config \
             --disable LOCALVERSION_AUTO \
             --set-str LOCALVERSION "-MikuX" \
+            --enable KALLSYMS_ALL \
             --enable CONFIGFS_FS \
             --enable SDCARD_FS \
             --enable KSU \
