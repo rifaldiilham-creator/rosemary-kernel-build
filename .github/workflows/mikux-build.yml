@@ -1,10 +1,10 @@
-name: MikuX Kernel Build
+name: MikuX BakaSU SUSFS Build
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - master
+      - mikux-bakasu-susfs
 
 permissions:
   contents: read
@@ -28,21 +28,30 @@ jobs:
       - name: Checkout build repository
         uses: actions/checkout@v4
 
-      - name: Clone kernel source
+      - name: Fetch pinned kernel source
         run: |
-          git clone --depth=1 \
-            -b lineage-23.0 \
-            https://github.com/xiaomi-mt6785-dev/android_kernel_xiaomi_mt6785.git \
-            kernel
+          git clone https://github.com/xiaomi-mt6785-dev/android_kernel_xiaomi_mt6785.git kernel
+          cd kernel
+          git checkout a5f47f1ec6ca9f35345454ed7dd42e9882eafc91
 
-      - name: Integrate BakaSU
+      - name: Install pinned BakaSU
         working-directory: kernel
         run: |
-          curl -fsSL \
-            https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh \
-            -o /tmp/bakasu-setup.sh
-          bash /tmp/bakasu-setup.sh main
-          git apply ../patches/bakasu-manual-complete.patch
+          git clone https://github.com/Baka-SU/BakaSU.git KernelSU
+          git -C KernelSU checkout 8b98ae9133db451b18069e162fd888742f7d2dd3
+
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          echo "BakaSU commit:"
+          git -C KernelSU rev-parse HEAD
+
+      - name: Apply SUSFS integration
+        working-directory: kernel
+        run: |
+          git apply --check ../patches/bakasu-susfs-integration.patch
+          git apply ../patches/bakasu-susfs-integration.patch
           git diff --check
 
       - name: Configure kernel
@@ -62,21 +71,20 @@ jobs:
             --enable CONFIGFS_FS \
             --enable SDCARD_FS \
             --enable KSU \
-            --enable KSU_MANUAL_HOOK \
-            --disable KSU_SUSFS
+            --disable KSU_TRACEPOINT_HOOK \
+            --disable KSU_MANUAL_HOOK \
+            --enable KSU_SUSFS
 
           make O=out ARCH=arm64 LLVM=1 \
             CC=clang-14 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             olddefconfig
 
-          echo "===== VERSION ====="
-          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)' Makefile
-          grep -E '^CONFIG_LOCALVERSION|^CONFIG_KSU=|^CONFIG_KSU_MANUAL_HOOK=|^CONFIG_SDCARD_FS=|^CONFIG_CONFIGFS_FS=' out/.config
+          grep -E '^(CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KSU_MANUAL_HOOK=|CONFIG_KSU_TRACEPOINT_HOOK=|CONFIG_SDCARD_FS=|CONFIG_CONFIGFS_FS=)' out/.config
 
           grep -q '^CONFIG_KSU=y' out/.config
-          grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
-          grep -q '^CONFIG_SDCARD_FS=y' out/.config
+          grep -q '^CONFIG_KSU_SUSFS=y' out/.config
+          ! grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
 
       - name: Build kernel
         working-directory: kernel
@@ -94,17 +102,13 @@ jobs:
         if: always()
         run: |
           mkdir -p artifact
-
           cp kernel/build.log artifact/ 2>/dev/null || true
           cp kernel/out/.config artifact/kernel.config 2>/dev/null || true
-
           cp kernel/out/arch/arm64/boot/Image.gz artifact/ 2>/dev/null || true
           cp kernel/out/arch/arm64/boot/Image.gz-dtb artifact/ 2>/dev/null || true
-
           find kernel/out/arch/arm64/boot/dts/mediatek \
             -type f \( -name '*.dtb' -o -name '*.dtbo' \) \
             -exec cp {} artifact/ \; 2>/dev/null || true
-
           ls -lah artifact
 
       - name: Upload artifacts
