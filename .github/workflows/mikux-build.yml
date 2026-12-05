@@ -42,7 +42,7 @@ jobs:
             https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh \
             -o /tmp/bakasu-setup.sh
           bash /tmp/bakasu-setup.sh main
-          git apply ../patches/bakasu-manual-execveat.patch
+          git apply ../patches/bakasu-manual-complete.patch
           git diff --check
 
       - name: Configure kernel
